@@ -193,6 +193,7 @@ namespace dx {
             uint64_t key = 0;
             uint32_t flags = 0;
             uint32_t texture = 0;
+            UTexture* source = nullptr;
             bool translucent = false;
             uint32_t lightmap = 0;
             uint32_t lightMask = 0;

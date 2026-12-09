@@ -17,6 +17,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace {
     std::unique_ptr<dx::World> freshWorld(const std::string& map)
@@ -73,7 +74,7 @@ namespace {
     }
 }
 
-TEST_CASE("player climbs a ladder by walking into it", "[data]")
+TEST_CASE("player climbs a ladder by walking into it while looking up", "[data]")
 {
     std::unique_ptr<dx::World> world = freshWorld("01_NYC_UNATCOIsland");
     dx::UObject* player = world->player();
@@ -82,6 +83,7 @@ TEST_CASE("player climbs a ladder by walking into it", "[data]")
     tick(*world, 10);
     float startZ = dx::actor::Location(player).z;
     CHECK(startZ < 270.0f);
+    dx::pawn::ViewRotation(player).pitch = 8000;
     uint8_t forward = dx::console::keyFromName("W");
     dx::console::key(forward, dx::IST_Press, 0);
     tick(*world, 30);
@@ -91,6 +93,38 @@ TEST_CASE("player climbs a ladder by walking into it", "[data]")
     CHECK(dx::actor::Physics(player) == 1);
     tick(*world, 30);
     CHECK(dx::actor::Location(player).z - startZ > 60.0f);
+    releaseWorld(world, "01_NYC_UNATCOIsland");
+}
+
+TEST_CASE("ladder climbing speed follows the view pitch", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("01_NYC_UNATCOIsland");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    uint8_t forward = dx::console::keyFromName("W");
+    auto climb = [&](int32_t pitch) {
+        dx::console::execute(player, "teleport 6040 -1742 260 16384");
+        tick(*world, 10);
+        float startZ = dx::actor::Location(player).z;
+        dx::pawn::ViewRotation(player).pitch = pitch;
+        dx::console::key(forward, dx::IST_Press, 0);
+        tick(*world, 10);
+        float steadyZ = dx::actor::Location(player).z;
+        tick(*world, 15);
+        dx::console::key(forward, dx::IST_Release, 0);
+        float speed = (dx::actor::Location(player).z - steadyZ) / 0.5f;
+        float climbed = dx::actor::Location(player).z - startZ;
+        tick(*world, 10);
+        return std::make_pair(climbed, speed);
+    };
+    auto [level, levelSpeed] = climb(0);
+    auto [slight, slightSpeed] = climb(3000);
+    auto [straightUp, straightUpSpeed] = climb(16384);
+    CHECK(level > 1.0f);
+    CHECK(slight > 10.0f);
+    CHECK(slightSpeed == Catch::Approx(46.0f).margin(4.0f));
+    CHECK(straightUpSpeed == Catch::Approx(161.0f).margin(8.0f));
+    CHECK(dx::actor::Physics(player) == 1);
     releaseWorld(world, "01_NYC_UNATCOIsland");
 }
 
@@ -613,10 +647,12 @@ TEST_CASE("player strafes along a ladder and drops only past its edge", "[data]"
     dx::console::execute(player, "teleport 6040 -1742 260 16384");
     tick(*world, 10);
     float startZ = dx::actor::Location(player).z;
+    dx::pawn::ViewRotation(player).pitch = 8000;
     uint8_t forward = dx::console::keyFromName("W");
     dx::console::key(forward, dx::IST_Press, 0);
-    tick(*world, 30);
+    tick(*world, 25);
     dx::console::key(forward, dx::IST_Release, 0);
+    tick(*world, 10);
     dx::Vector held = dx::actor::Location(player);
     REQUIRE(held.z - startZ > 60.0f);
     uint8_t right = dx::console::keyFromName("D");
@@ -649,9 +685,10 @@ TEST_CASE("player climbs the rung ladder out of the pit under the satcom hatch",
     tick(*world, 20);
     float floorZ = dx::actor::Location(player).z;
     REQUIRE(floorZ < -230.0f);
+    dx::pawn::ViewRotation(player).pitch = 8000;
     uint8_t forward = dx::console::keyFromName("W");
     dx::console::key(forward, dx::IST_Press, 0);
-    tick(*world, 30);
+    tick(*world, 20);
     dx::console::key(forward, dx::IST_Release, 0);
     float heldZ = dx::actor::Location(player).z;
     CHECK(heldZ > floorZ + 40.0f);
@@ -663,7 +700,7 @@ TEST_CASE("player climbs the rung ladder out of the pit under the satcom hatch",
     tick(*world, 15);
     dx::console::key(forward, dx::IST_Release, 0);
     CHECK(dx::actor::Location(player).z < heldZ - 20.0f);
-    dx::pawn::ViewRotation(player).pitch = 0;
+    dx::pawn::ViewRotation(player).pitch = 8000;
     dx::console::key(forward, dx::IST_Press, 0);
     tick(*world, 90);
     dx::console::key(forward, dx::IST_Release, 0);
@@ -877,4 +914,82 @@ TEST_CASE("the Smuggler's stash mirror shatters into glass", "[data]")
     CHECK(glass == 16);
     CHECK(wood == 0);
     releaseWorld(world, "02_NYC_Smug");
+}
+
+TEST_CASE("player climbs out of the flooded training corridor onto the far ledge", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("00_Training");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    dx::console::execute(player, "teleport 6380 -4011 -90 0");
+    tick(*world, 20);
+    REQUIRE(dx::actor::Physics(player) == 3);
+    dx::pawn::ViewRotation(player).pitch = 6000;
+    uint8_t forward = dx::console::keyFromName("W");
+    uint8_t jump = dx::console::keyFromName("Space");
+    dx::console::key(forward, dx::IST_Press, 0);
+    dx::console::key(jump, dx::IST_Press, 0);
+    tick(*world, 90);
+    dx::console::key(forward, dx::IST_Release, 0);
+    dx::console::key(jump, dx::IST_Release, 0);
+    tick(*world, 30);
+    dx::Vector landed = dx::actor::Location(player);
+    CHECK(landed.x > 6450.0f);
+    CHECK(landed.z > -40.0f);
+    CHECK(dx::actor::Physics(player) == 1);
+    CHECK(dx::vm::stateName(player) == "PlayerWalking");
+    releaseWorld(world, "00_Training");
+}
+
+TEST_CASE("player dropping into the training pool stops just under the surface", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("00_Training");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    dx::console::execute(player, "teleport 6405 -4011 120 0");
+    float lowest = 1e9f;
+    float fastest = 0;
+    for (int i = 0; i < 45; i++) {
+        tick(*world, 1);
+        lowest = std::min(lowest, dx::actor::Location(player).z);
+        fastest = std::min(fastest, dx::actor::Velocity(player).z);
+    }
+    CHECK(dx::actor::Physics(player) == 3);
+    CHECK(lowest > -106.0f);
+    CHECK(lowest < -90.0f);
+    CHECK(fastest > -600.0f);
+    CHECK(dx::actor::Location(player).z > lowest + 2.0f);
+    releaseWorld(world, "00_Training");
+}
+
+TEST_CASE("civilians in the Free Clinic run away from a gunshot", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("02_NYC_FreeClinic");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    dx::console::execute(player, "teleport 573 -168 -272 0");
+    tick(*world, 60);
+    std::vector<std::pair<dx::UObject*, dx::Vector>> civilians;
+    for (dx::UObject* a : world->actors) {
+        if (a && !a->destroyed && a->isA(dx::Name("ScriptedPawn"))) {
+            civilians.emplace_back(a, dx::actor::Location(a));
+        }
+    }
+    REQUIRE(civilians.size() > 10);
+    for (const char* event : { "WeaponFire", "LoudNoise" }) {
+        dx::vm::Call send(player, dx::Name("AISendEvent"));
+        send.n(dx::Name(event)).byte(1).f(1.0f).f(800.0f).run();
+    }
+    tick(*world, 180);
+    int fleeing = 0;
+    for (const auto& [civilian, start] : civilians) {
+        if (civilian->destroyed || dx::vm::stateName(civilian) != "Fleeing") {
+            continue;
+        }
+        fleeing++;
+        dx::Vector moved = dx::actor::Location(civilian) - start;
+        CHECK(std::sqrt(moved.sizeSquared()) > 150.0f);
+    }
+    CHECK(fleeing > 0);
+    releaseWorld(world, "02_NYC_FreeClinic");
 }

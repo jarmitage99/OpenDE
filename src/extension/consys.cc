@@ -1,6 +1,7 @@
 #include "extension/windows.h"
 
 #include "core/objects.h"
+#include "core/random.h"
 #include "engine/package.h"
 #include "engine/props_consys.h"
 #include "engine/props_deusex.h"
@@ -365,6 +366,8 @@ namespace dx::extension {
                 return;
             }
             static std::mt19937 random(12345u);
+            static uint32_t streamGeneration = randomGeneration();
+            seededStream(random, streamGeneration, 12345u);
             int32_t count = static_cast<int32_t>(event->labels.size());
             int32_t& cycle = coneventrandomlabel::cycleIndex(event);
             int32_t index = 0;

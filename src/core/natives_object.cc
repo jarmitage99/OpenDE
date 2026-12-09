@@ -2,6 +2,7 @@
 
 #include "core/config.h"
 #include "core/objects.h"
+#include "core/random.h"
 #include "core/vm.h"
 
 #include <chrono>
@@ -23,6 +24,8 @@ namespace dx {
         std::mt19937& randomEngine()
         {
             static std::mt19937 engine(12345);
+            static uint32_t engineGeneration = randomGeneration();
+            seededStream(engine, engineGeneration, 12345);
             return engine;
         }
 

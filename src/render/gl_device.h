@@ -69,6 +69,7 @@ namespace dx {
         void beginQuery(uint32_t query) override;
         void endQuery() override;
         bool queryResult(uint32_t query, bool& visible) override;
+        bool waitQueryResult(uint32_t query) override;
 
         void beginTextureFrame(double time) override;
         UTexture* animated(UTexture* texture) override;

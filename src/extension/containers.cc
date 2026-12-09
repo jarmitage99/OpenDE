@@ -980,8 +980,7 @@ namespace dx::extension {
         UObject* fallback = viewportwindow::DefaultTexture(this);
         if (!drawn && fallback) {
             gc->setStyle(DSTY_Normal);
-            Color color = viewportwindow::DefaultColor(this);
-            gc::tileColor(gc) = (color.r || color.g || color.b) ? color : Color { 255, 255, 255, 255 };
+            gc::tileColor(gc) = viewportwindow::DefaultColor(this);
             gc->drawStretched(0, 0, width(), height(), 0, 0, textureWidth(fallback), textureHeight(fallback), fallback);
             gc->resetState(this, gc->offsetX, gc->offsetY);
         }

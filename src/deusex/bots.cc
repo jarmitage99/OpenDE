@@ -1,6 +1,7 @@
 #include "deusex/deusex.h"
 
 #include "core/objects.h"
+#include "core/random.h"
 #include "core/vm.h"
 #include "engine/actor.h"
 #include "engine/net.h"
@@ -41,6 +42,8 @@ namespace dx::deusex {
         float randomUnit()
         {
             static std::mt19937 generator(7);
+            static uint32_t generatorGeneration = randomGeneration();
+            seededStream(generator, generatorGeneration, 7);
             return std::uniform_real_distribution<float>(0.0f, 1.0f)(generator);
         }
 

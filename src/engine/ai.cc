@@ -2,6 +2,7 @@
 
 #include "core/objects.h"
 #include "core/package_writer.h"
+#include "core/random.h"
 #include "core/vm.h"
 #include "engine/actor.h"
 #include "engine/reader.h"
@@ -34,6 +35,8 @@ namespace dx {
         float randomFloat()
         {
             static std::mt19937 generator(777);
+            static uint32_t generatorGeneration = randomGeneration();
+            seededStream(generator, generatorGeneration, 777);
             return std::uniform_real_distribution<float>(0.0f, 1.0f)(generator);
         }
 

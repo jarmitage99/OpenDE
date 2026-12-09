@@ -1822,3 +1822,24 @@ TEST_CASE("HUD crosshair is centered on the weapon reticle center when the scale
     }
     dx::objects::unloadPackage(dx::Name("01_NYC_UNATCOIsland"));
 }
+
+TEST_CASE("A disabled viewport with no default color draws its default texture black", "[data]")
+{
+    dx::UObject* root = makeRoot();
+    dx::UObject* viewport = newChild(root, "Extension.ViewportWindow");
+    setSize(viewport, 200, 150);
+    {
+        dx::vm::Call call(viewport, dx::Name("EnableViewport"));
+        call.b(false);
+        call.run();
+    }
+
+    RecordingCanvas canvas(800, 600);
+    dx::extension::render(canvas);
+    REQUIRE(canvas.tiles.size() == 1);
+    CHECK(canvas.tiles[0].texture == dx::objects::loadObject("Extension.Solid", nullptr));
+    CHECK(canvas.tiles[0].style == dx::BlendStyle::Normal);
+    CHECK(canvas.tiles[0].color.r == 0.0f);
+    CHECK(canvas.tiles[0].color.g == 0.0f);
+    CHECK(canvas.tiles[0].color.b == 0.0f);
+}

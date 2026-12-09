@@ -1,5 +1,6 @@
 #include "audio/audio.h"
 #include "core/objects.h"
+#include "core/random.h"
 #include "core/vm.h"
 #include "engine/actor.h"
 #include "engine/ai.h"
@@ -1720,7 +1721,7 @@ namespace dx {
             return 0;
         }
 
-        bool directionReachable(UObject* self, const Vector& focus, int32_t yaw, int32_t pitch, float minDist, float maxDist, Vector* bestDest)
+        bool directionReachable(UObject* self, const Vector focus, int32_t yaw, int32_t pitch, float minDist, float maxDist, Vector* bestDest)
         {
             float minimumSquared = minDist * minDist;
             float maximumSquared = maxDist * maxDist;
@@ -1891,6 +1892,8 @@ namespace dx {
         float appFrand()
         {
             static std::mt19937 generator(31337);
+            static uint32_t generatorGeneration = randomGeneration();
+            seededStream(generator, generatorGeneration, 31337);
             return std::uniform_real_distribution<float>(0.0f, 1.0f)(generator);
         }
 

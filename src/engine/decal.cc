@@ -1,6 +1,7 @@
 #include "engine/decal.h"
 
 #include "core/objects.h"
+#include "core/random.h"
 #include "engine/props_engine.h"
 #include "engine/resources.h"
 #include "engine/world.h"
@@ -19,6 +20,8 @@ namespace dx {
         float decalRandom()
         {
             static std::mt19937 generator(5150);
+            static uint32_t generatorGeneration = randomGeneration();
+            seededStream(generator, generatorGeneration, 5150);
             return std::uniform_real_distribution<float>(0.0f, 1.0f)(generator);
         }
 

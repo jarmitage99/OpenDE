@@ -147,6 +147,7 @@ namespace dx {
         virtual void beginQuery(uint32_t query) = 0;
         virtual void endQuery() = 0;
         virtual bool queryResult(uint32_t query, bool& visible) = 0;
+        virtual bool waitQueryResult(uint32_t query) = 0;
 
         virtual void beginTextureFrame(double time) = 0;
         virtual UTexture* animated(UTexture* texture) = 0;

@@ -1,5 +1,6 @@
 #include "core/config.h"
 #include "core/objects.h"
+#include "core/random.h"
 #include "core/vm.h"
 #include "deusex/deusex.h"
 #include "engine/actor.h"
@@ -515,6 +516,8 @@ namespace dx {
         float particleRandom()
         {
             static std::mt19937 engine(4242);
+            static uint32_t engineGeneration = randomGeneration();
+            seededStream(engine, engineGeneration, 4242);
             return std::uniform_real_distribution<float>(0.0f, 1.0f)(engine);
         }
 

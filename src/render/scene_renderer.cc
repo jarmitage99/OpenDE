@@ -1398,17 +1398,7 @@ namespace dx {
             device->setColorWrite(true);
             return;
         }
-        if ((batch.polyFlags & PF_Translucent) && (extra & SHADER_Lightmap) && renderMode != RenderMode::Unlit) {
-            applyBlend(batch.polyFlags, 0);
-            device->drawStaticRanges(geometry, firsts, counts, ranges);
-            device->setBlend(BlendMode::Modulated);
-            device->setFlags(extra);
-            device->setTint(0.5f, 0.5f, 0.5f, 1);
-            device->drawStaticRanges(geometry, firsts, counts, ranges);
-            device->setTint(1, 1, 1, 1);
-        } else {
-            device->drawStaticRanges(geometry, firsts, counts, ranges);
-        }
+        device->drawStaticRanges(geometry, firsts, counts, ranges);
         device->setScale(1, 1);
         if (renderMode == RenderMode::Textured) {
             drawFog(batch, view, onlyNode);
@@ -1651,6 +1641,7 @@ namespace dx {
         device->setDepthFunc(DepthFunc::LessEqual);
         device->setFrontFace(!view.mirrored);
         device->setColorWrite(false);
+        device->setPolygonOffset(true, 1.0f, 1.0f);
         for (const MirrorSurface& mirror : moverMirrors) {
             if (!(view.zoneMask & (1ull << (mirror.zone & 63)))) {
                 continue;
@@ -1658,6 +1649,7 @@ namespace dx {
             device->setCulling(!(mirror.polyFlags & PF_TwoSided));
             device->draw(mirror.vertices, Primitive::Triangles);
         }
+        device->setPolygonOffset(false, 0.0f, 0.0f);
         device->setColorWrite(true);
     }
 
@@ -2459,21 +2451,6 @@ namespace dx {
         }
         device->bindLightmap(extra.lightmap);
         device->bindTexture(renderMode == RenderMode::LightingOnly ? device->whiteTexture() : texture);
-        if (flags & PF_Translucent) {
-            applyBlend(flags, 0);
-            if (extra.cull) {
-                device->setCulling(true);
-            } else {
-                device->setCulling(false);
-            }
-            device->draw(vertices, Primitive::Triangles);
-            device->setBlend(BlendMode::Modulated);
-            device->setFlags(shaderFlags);
-            device->setTint(0.5f, 0.5f, 0.5f, 1);
-            device->draw(vertices, Primitive::Triangles);
-            device->setTint(1, 1, 1, 1);
-            return;
-        }
         applyBlend(flags, shaderFlags);
         if (extra.cull) {
             device->setCulling(true);
@@ -3093,6 +3070,7 @@ namespace dx {
                     group.key = key;
                     group.flags = flags & (PF_Translucent | PF_Modulated | PF_Masked | PF_SpecialLit);
                     group.texture = textureId;
+                    group.source = texture;
                     group.translucent = translucent;
                     group.lightmap = lightmapId;
                     group.cull = !(flags & PF_TwoSided);
@@ -3117,6 +3095,10 @@ namespace dx {
         }
         for (EmittedGroup& group : cache.groups) {
             group.lightMask = group.lightmap ? litMask(group.low, group.high, (group.flags & PF_SpecialLit) != 0) : 0;
+            const GLTextureInfo* frameInfo = group.source ? device->texture(device->animated(group.source)) : nullptr;
+            if (frameInfo) {
+                group.texture = frameInfo->id;
+            }
         }
         appendGroups(cache.groups, brushBatches);
     }
@@ -3415,14 +3397,17 @@ namespace dx {
         occlusionBoxes.clear();
         occlusionIssued.clear();
         occlusionUnconfirmed.clear();
+        std::vector<std::pair<UObject*, OcclusionState*>> firstSeen;
         size_t kept = 0;
         for (UObject* actor : candidates) {
             bool keep = true;
             Vector center;
             float radius = 0;
             if (actor::DrawType(actor) == DT_Mesh && !actorBounds(actor, center, radius)) {
-                occlusionUnconfirmed.insert(actor);
-            } else if (actor::DrawType(actor) == DT_Mesh) {
+                center = actor::Location(actor);
+                radius = std::sqrt(actor::CollisionRadius(actor) * actor::CollisionRadius(actor) + actor::CollisionHeight(actor) * actor::CollisionHeight(actor));
+            }
+            if (actor::DrawType(actor) == DT_Mesh) {
                 float extent = radius + 48.0f;
                 Vector delta = view.location - center;
                 float near = extent + 32.0f;
@@ -3439,7 +3424,7 @@ namespace dx {
                         }
                     }
                     keep = !state.known || state.visible || sceneFrame - state.resultFrame > 2;
-                    if (keep && !(state.known && state.visible)) {
+                    if (keep && state.known && !state.visible) {
                         occlusionUnconfirmed.insert(actor);
                     }
                     if (!state.pending) {
@@ -3459,6 +3444,9 @@ namespace dx {
                             vertex.y = corners[index].y;
                             vertex.z = corners[index].z;
                             occlusionBoxes.push_back(vertex);
+                        }
+                        if (!state.known) {
+                            firstSeen.emplace_back(actor, &state);
                         }
                         state.issuedFrame = sceneFrame;
                         state.pending = true;
@@ -3487,6 +3475,15 @@ namespace dx {
         }
         device->setColorWrite(true);
         device->setDepthWrite(true);
+        for (const auto& [actor, state] : firstSeen) {
+            state->visible = device->waitQueryResult(state->query);
+            state->pending = false;
+            state->known = true;
+            state->resultFrame = state->issuedFrame;
+            if (!state->visible) {
+                occlusionUnconfirmed.insert(actor);
+            }
+        }
     }
 
     void SceneRenderer::drawActors(const std::vector<UObject*>& actors, const View& view, UObject* viewActor, bool occlude)
