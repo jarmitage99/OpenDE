@@ -277,3 +277,33 @@ TEST_CASE("NPCs in view are marked rendered by the first frame after a map loads
     }
     dx::objects::unloadPackage(dx::Name("02_NYC_FreeClinic"));
 }
+
+TEST_CASE("grated catwalk render bug", "[data]")
+{
+    OffscreenContext gl;
+    REQUIRE(gl.context != nullptr);
+    dx::engine::initialize(DEUSEX_GAME_DATA);
+    dx::objects::unloadPackage(dx::Name("06_HongKong_Storage"));
+    dx::World world;
+    REQUIRE(world.loadMap("06_HongKong_Storage"));
+    dx::UObject* catwalk = findActor(world, "BreakableWall2");
+    REQUIRE(catwalk != nullptr);
+    dx::Vector eye { -296, 0, -40 };
+    dx::Rotator rotation { -16000, 0, 0 };
+
+    dx::SceneRenderer renderer;
+    std::vector<uint8_t> shown = render(renderer, world, eye, rotation, 1.0);
+    dx::actor::bHidden(catwalk) = 1;
+    std::vector<uint8_t> hidden = render(renderer, world, eye, rotation, 1.0);
+    dx::actor::bHidden(catwalk) = 0;
+    int changed = 0;
+    for (int y = frameHeight / 2 - 50; y < frameHeight / 2 + 50; y++) {
+        for (int x = frameWidth / 2 - 50; x < frameWidth / 2 + 50; x++) {
+            if (differs(shown, hidden, static_cast<size_t>(y * frameWidth + x))) {
+                changed++;
+            }
+        }
+    }
+    CHECK(changed > 2000);
+    dx::objects::unloadPackage(dx::Name("06_HongKong_Storage"));
+}

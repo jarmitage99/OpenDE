@@ -3023,7 +3023,7 @@ namespace dx {
                 }
                 UTexture* texture = matrix ? matrix : asTexture(poly.texture);
                 uint32_t flags = poly.polyFlags | textureFlags(texture);
-                if (flags & (PF_Invisible | PF_Portal)) {
+                if (flags & PF_Invisible) {
                     continue;
                 }
                 const GLTextureInfo* info = device->texture(device->animated(texture));
@@ -3161,7 +3161,7 @@ namespace dx {
             }
             UTexture* texture = device->animated(matrix ? matrix : asTexture(poly.texture));
             polyFlags[i] = poly.polyFlags | textureFlags(texture);
-            if (polyFlags[i] & (PF_Invisible | PF_Portal)) {
+            if (polyFlags[i] & PF_Invisible) {
                 continue;
             }
             polyInfo[i] = device->texture(texture);
@@ -3205,7 +3205,7 @@ namespace dx {
                 continue;
             }
             uint32_t flags = polyFlags[polyNumber];
-            if (flags & (PF_Invisible | PF_Portal)) {
+            if (flags & PF_Invisible) {
                 continue;
             }
             const GLTextureInfo* info = polyInfo[polyNumber];
