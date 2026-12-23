@@ -9,6 +9,7 @@
 #include "engine/props_extension.h"
 #include "engine/world.h"
 #include "extension/extension.h"
+#include "extension/windows.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -71,6 +72,49 @@ namespace {
         call.skip();
         call.run();
         return *reinterpret_cast<uint32_t*>(call.returnValue()) != 0;
+    }
+
+    class BlankCanvas : public dx::Canvas2D {
+    public:
+        float width() const override
+        {
+            return 1280;
+        }
+
+        float height() const override
+        {
+            return 720;
+        }
+
+        void setClip(float, float, float, float) override
+        {
+        }
+
+        void clearClip() override
+        {
+        }
+
+        void drawTile(dx::UTexture*, float, float, float, float, float, float, float, float, dx::LinearColor, dx::BlendStyle, bool) override
+        {
+        }
+
+        void drawRect(float, float, float, float, dx::LinearColor, dx::BlendStyle) override
+        {
+        }
+
+        void drawLine(float, float, float, float, dx::LinearColor) override
+        {
+        }
+    };
+
+    std::vector<dx::UObject*> skinsOf(dx::UObject* actor)
+    {
+        std::vector<dx::UObject*> skins;
+        for (int i = 0; i < 8; i++) {
+            skins.push_back(dx::actor::MultiSkins(actor, i));
+        }
+        skins.push_back(dx::actor::Skin(actor));
+        return skins;
     }
 }
 
@@ -991,5 +1035,119 @@ TEST_CASE("civilians in the Free Clinic run away from a gunshot", "[data]")
         CHECK(std::sqrt(moved.sizeSquared()) > 150.0f);
     }
     CHECK(fleeing > 0);
+    releaseWorld(world, "02_NYC_FreeClinic");
+}
+
+TEST_CASE("the vision augmentation draws NPCs glowing and gives them their own look back", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("02_NYC_FreeClinic");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    constexpr uint8_t normalStyle = 1;
+    constexpr uint8_t translucentStyle = 3;
+    tick(*world, 30);
+    dx::UObject* npc = findActor(*world, "BumMale2");
+    REQUIRE(npc != nullptr);
+    std::vector<dx::UObject*> skins = skinsOf(npc);
+    REQUIRE(skins[1] != nullptr);
+    uint8_t style = dx::actor::Style(npc);
+    float scaleGlow = dx::actor::ScaleGlow(npc);
+    float drawScale = dx::actor::DrawScale(npc);
+    REQUIRE(style == normalStyle);
+    REQUIRE_FALSE(dx::actor::bUnlit(npc));
+
+    dx::UObject* display = objectProperty(objectProperty(objectProperty(player, "rootWindow"), "hud"), "augDisplay");
+    REQUIRE(display != nullptr);
+    *reinterpret_cast<uint32_t*>(display->propertyAddress(dx::Name("bVisionActive"))) = 1;
+    *reinterpret_cast<int32_t*>(display->propertyAddress(dx::Name("visionLevel"))) = 3;
+    *reinterpret_cast<float*>(display->propertyAddress(dx::Name("visionLevelValue"))) = 100000.0f;
+
+    int draws = 0;
+    dx::extension::setActorDrawer([&](dx::Canvas2D&, const dx::extension::ActorDrawRequest& request) {
+        if (request.actor != npc) {
+            return;
+        }
+        draws++;
+        CHECK(dx::actor::Style(npc) == translucentStyle);
+        CHECK(dx::actor::bUnlit(npc));
+        CHECK(dx::actor::ScaleGlow(npc) == 2.0f);
+        CHECK(dx::actor::DrawScale(npc) == drawScale);
+        REQUIRE(dx::actor::MultiSkins(npc, 1) != nullptr);
+        CHECK(dx::actor::MultiSkins(npc, 1)->name == dx::Name("WhiteStatic"));
+    });
+    BlankCanvas canvas;
+    dx::extension::render(canvas);
+    dx::extension::render(canvas);
+    dx::extension::setActorDrawer(nullptr);
+    CHECK(draws == 2);
+    CHECK(skinsOf(npc) == skins);
+    CHECK(dx::actor::Style(npc) == style);
+    CHECK_FALSE(dx::actor::bUnlit(npc));
+    CHECK(dx::actor::ScaleGlow(npc) == scaleGlow);
+    CHECK(dx::actor::DrawScale(npc) == drawScale);
+    releaseWorld(world, "02_NYC_FreeClinic");
+}
+
+TEST_CASE("GC DrawActor multiplies the draw scale and overrides every skin for one draw", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("02_NYC_FreeClinic");
+    dx::UObject* npc = findActor(*world, "BumMale2");
+    REQUIRE(npc != nullptr);
+    std::vector<dx::UObject*> skins = skinsOf(npc);
+    dx::UObject* skin = dx::objects::loadObject("Extension.Solid", nullptr);
+    REQUIRE(skin != nullptr);
+    REQUIRE(skins[0] != skin);
+    dx::actor::DrawScale(npc) = 1.5f;
+
+    int draws = 0;
+    dx::extension::setActorDrawer([&](dx::Canvas2D&, const dx::extension::ActorDrawRequest& request) {
+        draws++;
+        CHECK(request.actor == npc);
+        CHECK(dx::actor::DrawScale(npc) == 3.0f);
+        CHECK(skinsOf(npc) == std::vector<dx::UObject*>(9, skin));
+    });
+    BlankCanvas canvas;
+    dx::extension::state().canvas = &canvas;
+    dx::vm::Call(dx::extension::sharedGC(), dx::Name("DrawActor")).obj(npc).b(false).b(false).b(true).f(2.0f).f(1.0f).obj(skin).run();
+    dx::extension::state().canvas = nullptr;
+    dx::extension::setActorDrawer(nullptr);
+    CHECK(draws == 1);
+    CHECK(dx::actor::DrawScale(npc) == 1.5f);
+    CHECK(skinsOf(npc) == skins);
+    releaseWorld(world, "02_NYC_FreeClinic");
+}
+
+TEST_CASE("the ghost cheat flies through walls and the space outside the level", "[data]")
+{
+    std::unique_ptr<dx::World> world = freshWorld("02_NYC_FreeClinic");
+    dx::UObject* player = world->player();
+    REQUIRE(player != nullptr);
+    dx::console::execute(player, "teleport 573 -168 -272 0");
+    tick(*world, 30);
+    dx::playerpawn::bCheatsEnabled(player) = 1;
+    dx::console::execute(player, "ghost");
+    REQUIRE(dx::vm::stateName(player) == dx::Name("CheatFlying"));
+    REQUIRE_FALSE(dx::actor::bCollideWorld(player));
+    auto outside = [&]() {
+        return reinterpret_cast<dx::PointRegion*>(dx::actor::Region(player))->zoneNumber == 0;
+    };
+    uint8_t forward = dx::console::keyFromName("W");
+    dx::console::key(forward, dx::IST_Press, 0);
+    float insideStep = 0;
+    for (int i = 0; i < 600 && !outside(); i++) {
+        dx::Vector before = dx::actor::Location(player);
+        tick(*world, 1);
+        insideStep = (dx::actor::Location(player) - before).size();
+    }
+    REQUIRE(outside());
+    REQUIRE(insideStep > 5.0f);
+    dx::Vector entered = dx::actor::Location(player);
+    tick(*world, 30);
+    dx::console::key(forward, dx::IST_Release, 0);
+    CHECK((dx::actor::Location(player) - entered).size() == Catch::Approx(30.0f * insideStep).epsilon(0.05));
+    int32_t yaw = dx::pawn::ViewRotation(player).yaw;
+    dx::console::key(dx::IK_MouseX, dx::IST_Axis, 20.0f);
+    tick(*world, 1);
+    CHECK(dx::pawn::ViewRotation(player).yaw != yaw);
     releaseWorld(world, "02_NYC_FreeClinic");
 }

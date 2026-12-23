@@ -3581,6 +3581,8 @@ namespace dx {
         device->beginScene(frameWidth, frameHeight, options.multisample, renderMode == RenderMode::Textured ? options.ambientOcclusion : OcclusionQuality::Off);
         drawSceneRect(level, actors, location, rotation, fov, viewActor, 0, 0, frameWidth, frameHeight);
         device->endScene(frameWidth, frameHeight, options.fxaa);
+        device->setDepthWrite(true);
+        device->clear(false, true, 1.0f);
         device->useShader();
     }
 

@@ -682,7 +682,7 @@ namespace dx {
 
         void physFlying(UObject* a, float deltaTime, int iterations)
         {
-            if (region(a).zoneNumber == 0) {
+            if (actor::bCollideWorld(a) && region(a).zoneNumber == 0) {
                 if (!pawn::bIsPlayer(a)) {
                     world().destroy(a);
                 }

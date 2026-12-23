@@ -1,9 +1,11 @@
 #include "extension/windows.h"
 
 #include "core/objects.h"
+#include "engine/props_engine.h"
 #include "engine/resources.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 
@@ -1267,7 +1269,35 @@ namespace dx::extension {
             request.y = gc->clipTop * scale;
             request.width = (gc->clipRight - gc->clipLeft) * scale;
             request.height = (gc->clipBottom - gc->clipTop) * scale;
+            UObject* actor = request.actor;
+            uint8_t style = actor::Style(actor);
+            uint32_t unlit = actor::bUnlit(actor);
+            float drawScale = actor::DrawScale(actor);
+            float scaleGlow = actor::ScaleGlow(actor);
+            UObject* skin = actor::Skin(actor);
+            std::array<UObject*, 8> multiSkins;
+            for (int i = 0; i < 8; i++) {
+                multiSkins[static_cast<size_t>(i)] = actor::MultiSkins(actor, i);
+            }
+            actor::Style(actor) = gc::Style(gc);
+            actor::bUnlit(actor) = request.unlit ? 1 : 0;
+            actor::DrawScale(actor) = drawScale * request.drawScale;
+            actor::ScaleGlow(actor) = request.scaleGlow;
+            if (request.skin) {
+                actor::Skin(actor) = request.skin;
+                for (int i = 0; i < 8; i++) {
+                    actor::MultiSkins(actor, i) = request.skin;
+                }
+            }
             s.actorDrawer(*s.canvas, request);
+            actor::Style(actor) = style;
+            actor::bUnlit(actor) = unlit;
+            actor::DrawScale(actor) = drawScale;
+            actor::ScaleGlow(actor) = scaleGlow;
+            actor::Skin(actor) = skin;
+            for (int i = 0; i < 8; i++) {
+                actor::MultiSkins(actor, i) = multiSkins[static_cast<size_t>(i)];
+            }
         }
 
         void nativeDrawBorders(UObject* object, Frame& stack, void*)

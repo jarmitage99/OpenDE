@@ -29,6 +29,7 @@ namespace dx {
             UObject* missionList = nullptr;
             UObject* mission = nullptr;
             UObject* levelInfo = nullptr;
+            std::unordered_map<UObject*, int32_t> conversationRadii;
         };
 
         DeusExState& state()
@@ -703,6 +704,9 @@ namespace dx {
                 }
                 objects::ensureLoaded(conversation);
                 conversation::ownerRefCount(conversation) = 0;
+                conversation::lastPlayedTime(conversation) = 0;
+                int32_t& radius = conversation::radiusDistance(conversation);
+                radius = state().conversationRadii.emplace(conversation, radius).first->second;
                 uint8_t* eventList = field(conversation, "eventList");
                 if (!eventList) {
                     continue;

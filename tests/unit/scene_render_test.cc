@@ -11,6 +11,7 @@
 #include <catch_amalgamated.hpp>
 #include <glad/gl.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <vector>
 
@@ -306,4 +307,60 @@ TEST_CASE("grated catwalk render bug", "[data]")
     }
     CHECK(changed > 2000);
     dx::objects::unloadPackage(dx::Name("06_HongKong_Storage"));
+}
+
+TEST_CASE("an actor drawn over the scene without a depth clear shows through walls", "[data]")
+{
+    OffscreenContext gl;
+    REQUIRE(gl.context != nullptr);
+    dx::engine::initialize(DEUSEX_GAME_DATA);
+    dx::objects::unloadPackage(dx::Name("02_NYC_FreeClinic"));
+    dx::World world;
+    REQUIRE(world.loadMap("02_NYC_FreeClinic"));
+    dx::UObject* player = world.player();
+    REQUIRE(player != nullptr);
+    std::vector<dx::UObject*> pawns;
+    for (dx::UObject* a : world.actors) {
+        if (a && !a->destroyed && a->isA(dx::Name("ScriptedPawn"))) {
+            pawns.push_back(a);
+        }
+    }
+    dx::Vector eye;
+    dx::UObject* npc = nullptr;
+    for (dx::UObject* viewer : pawns) {
+        for (dx::UObject* target : pawns) {
+            dx::Vector from = dx::actor::Location(viewer);
+            dx::Vector to = dx::actor::Location(target);
+            if (!npc && (to - from).size() > 200.0f && (to - from).size() < 600.0f && !world.multiLineCheck(from, to, {}, nullptr, dx::TRACE_Level | dx::TRACE_LevelGeometry).empty()) {
+                eye = from;
+                npc = target;
+                dx::actor::bHidden(viewer) = 1;
+            }
+        }
+    }
+    REQUIRE(npc != nullptr);
+    dx::Vector toNpc = dx::actor::Location(npc) - eye;
+    constexpr float unitsPerRadian = 32768.0f / 3.14159265f;
+    dx::Rotator rotation { static_cast<int32_t>(std::atan2(toNpc.z, toNpc.size2D()) * unitsPerRadian), static_cast<int32_t>(std::atan2(toNpc.y, toNpc.x) * unitsPerRadian), 0 };
+    dx::actor::bUnlit(npc) = 1;
+    dx::actor::ScaleGlow(npc) = 2.0f;
+
+    dx::SceneRenderer renderer;
+    std::vector<uint8_t> plain = render(renderer, world, eye, rotation, 1.0);
+    renderer.beginFrame(frameWidth, frameHeight);
+    renderer.drawScene(world.level, world.actors, eye, rotation, 90.0f, player);
+    renderer.drawActorOverlay(npc, eye, rotation, 90.0f, false);
+    renderer.endFrame();
+    std::vector<uint8_t> overlaid;
+    int width = 0;
+    int height = 0;
+    renderer.readPixels(overlaid, width, height);
+    int changed = 0;
+    for (size_t pixel = 0; pixel < plain.size() / 4; pixel++) {
+        if (differs(plain, overlaid, pixel)) {
+            changed++;
+        }
+    }
+    CHECK(changed > 100);
+    dx::objects::unloadPackage(dx::Name("02_NYC_FreeClinic"));
 }

@@ -1,3 +1,4 @@
+#include "core/config.h"
 #include "core/objects.h"
 #include "core/package_writer.h"
 #include "core/vm.h"
@@ -9,6 +10,7 @@
 #include "engine/resources.h"
 #include "engine/savegame.h"
 #include "engine/world.h"
+#include "extension/extension.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -410,4 +412,121 @@ TEST_CASE("plane struct values are written and read with their own member W befo
     }
     dx::objects::unloadPackage(dx::Name("PlaneOrderPackage"));
     std::filesystem::remove(file);
+}
+
+TEST_CASE("an NPC starts its conversation after loading a game saved before the conversation played", "[data]")
+{
+    const char* mapName = "10_Paris_Catacombs_Tunnels";
+    dx::engine::initialize(DEUSEX_GAME_DATA);
+    dx::config::system().set("Engine.Engine", "Root", "DeusEx.DeusExRootWindow");
+    std::filesystem::path root = freshSaveRoot("dx-savegame-test-conversation");
+    auto unload = [&]() {
+        dx::objects::unloadPackage(dx::Name(mapName));
+        dx::objects::unloadPackage(dx::Name(std::string("SaveGame_") + mapName));
+    };
+    auto ticks = [](dx::World& world, int count) {
+        for (int i = 0; i < count; i++) {
+            world.tick(1.0f / 30.0f);
+            dx::extension::tick(1.0f / 30.0f);
+        }
+    };
+    auto approach = [](dx::World& world) {
+        dx::UObject* player = world.player();
+        dx::UObject* chad = findActor(world, "Chad0");
+        REQUIRE(player != nullptr);
+        REQUIRE(chad != nullptr);
+        dx::Vector beside = dx::actor::Location(chad) + dx::Vector { 60, 0, 0 };
+        REQUIRE(world.farMoveActor(player, beside, false, false));
+    };
+    auto conPlay = [](dx::World& world) {
+        return *reinterpret_cast<dx::UObject**>(world.player()->propertyAddress(dx::Name("conPlay")));
+    };
+    auto startsWithinThreeSeconds = [&](dx::World& world) {
+        for (int i = 0; i < 90 && !conPlay(world); i++) {
+            ticks(world, 1);
+        }
+        return conPlay(world) != nullptr;
+    };
+    unload();
+    {
+        dx::World world;
+        REQUIRE(world.loadMap(mapName));
+        ticks(world, 60);
+        REQUIRE(dx::savegame::saveGame(world, 6, "conversation"));
+        approach(world);
+        REQUIRE(startsWithinThreeSeconds(world));
+        ticks(world, 30);
+        dx::vm::Call(world.player(), dx::Name("AbortConversation")).run();
+        for (int i = 0; i < 90 && conPlay(world); i++) {
+            ticks(world, 1);
+        }
+        REQUIRE(conPlay(world) == nullptr);
+        unload();
+    }
+    std::string map;
+    REQUIRE(dx::savegame::prepareLoad(6, map));
+    std::string url = map + "?loadgame=6";
+    REQUIRE(dx::savegame::selectLevel(url));
+    {
+        dx::World loaded;
+        REQUIRE(loaded.loadMap(url));
+        approach(loaded);
+        CHECK(startsWithinThreeSeconds(loaded));
+    }
+    unload();
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("loading a game during a conversation gives the conversation its own trigger radius back", "[data]")
+{
+    const char* mapName = "10_Paris_Catacombs_Tunnels";
+    dx::engine::initialize(DEUSEX_GAME_DATA);
+    dx::config::system().set("Engine.Engine", "Root", "DeusEx.DeusExRootWindow");
+    std::filesystem::path root = freshSaveRoot("dx-savegame-test-radius");
+    auto unload = [&]() {
+        dx::objects::unloadPackage(dx::Name(mapName));
+        dx::objects::unloadPackage(dx::Name(std::string("SaveGame_") + mapName));
+    };
+    auto meetChadRadius = [](dx::World& world) {
+        dx::UObject* chad = findActor(world, "Chad0");
+        REQUIRE(chad != nullptr);
+        dx::UObject* item = *reinterpret_cast<dx::UObject**>(chad->propertyAddress(dx::Name("ConListItems")));
+        while (item) {
+            dx::UObject* con = *reinterpret_cast<dx::UObject**>(item->propertyAddress(dx::Name("con")));
+            if (*reinterpret_cast<dx::Name*>(con->propertyAddress(dx::Name("conName"))) == dx::Name("MeetChad")) {
+                return *reinterpret_cast<int32_t*>(con->propertyAddress(dx::Name("radiusDistance")));
+            }
+            item = *reinterpret_cast<dx::UObject**>(item->propertyAddress(dx::Name("Next")));
+        }
+        return -1;
+    };
+    unload();
+    {
+        dx::World world;
+        REQUIRE(world.loadMap(mapName));
+        for (int i = 0; i < 60; i++) {
+            world.tick(1.0f / 30.0f);
+        }
+        REQUIRE(dx::savegame::saveGame(world, 7, "radius"));
+        REQUIRE(meetChadRadius(world) == 100);
+        dx::UObject* chad = findActor(world, "Chad0");
+        REQUIRE(world.farMoveActor(world.player(), dx::actor::Location(chad) + dx::Vector { 60, 0, 0 }, false, false));
+        constexpr uint8_t frobInvoke = 1;
+        dx::vm::Call call(world.player(), dx::Name("StartConversation"));
+        call.obj(chad).byte(frobInvoke).run();
+        REQUIRE(*reinterpret_cast<uint32_t*>(call.returnValue()) != 0);
+        REQUIRE(meetChadRadius(world) == 60);
+        unload();
+    }
+    std::string map;
+    REQUIRE(dx::savegame::prepareLoad(7, map));
+    std::string url = map + "?loadgame=7";
+    REQUIRE(dx::savegame::selectLevel(url));
+    {
+        dx::World loaded;
+        REQUIRE(loaded.loadMap(url));
+        CHECK(meetChadRadius(loaded) == 100);
+    }
+    unload();
+    std::filesystem::remove_all(root);
 }

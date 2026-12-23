@@ -1013,7 +1013,11 @@ namespace dx {
                         outs[outCount++] = { stack.propAddr, param };
                     }
                 } else {
+                    stack.propAddr = nullptr;
                     stack.step(stack.object, slot);
+                }
+                if (param->arrayDim > 1 && stack.propAddr) {
+                    param->copyAll(slot, stack.propAddr);
                 }
                 if (stack.nullContext == slot) {
                     param->clear(slot);
@@ -1073,7 +1077,7 @@ namespace dx {
             }
 
             for (size_t i = outCount; i > 0; i--) {
-                outs[i - 1].property->copy(outs[i - 1].address, locals.get() + outs[i - 1].property->offset);
+                outs[i - 1].property->copyAll(outs[i - 1].address, locals.get() + outs[i - 1].property->offset);
             }
             if (result && function->returnParm) {
                 function->returnParm->copy(static_cast<uint8_t*>(result), locals.get() + function->returnParm->offset);
