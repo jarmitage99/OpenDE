@@ -1843,3 +1843,61 @@ TEST_CASE("A disabled viewport with no default color draws its default texture b
     CHECK(canvas.tiles[0].color.g == 0.0f);
     CHECK(canvas.tiles[0].color.b == 0.0f);
 }
+
+TEST_CASE("Charged item icons stay in the rightmost column whether or not an augmentation icon is showing", "[data]")
+{
+    initializeEngine();
+    std::string section = dx::config::system().get("Engine.Engine", "GameEngine").value_or("DeusEx.DeusExGameEngine");
+    auto borderPositions = [&](const char* fixVanillaBugs) {
+        dx::config::system().set(section, "FixVanillaBugs", fixVanillaBugs);
+        dx::extension::reset();
+        dx::config::system().set("Engine.Engine", "Root", "DeusEx.DeusExRootWindow");
+        dx::objects::unloadPackage(dx::Name("01_NYC_UNATCOIsland"));
+        std::vector<float> positions;
+        {
+            dx::World world;
+            REQUIRE(world.loadMap("01_NYC_UNATCOIsland"));
+            dx::UObject* player = world.player();
+            REQUIRE(player != nullptr);
+            dx::UObject* root = dx::extension::rootWindow();
+            REQUIRE(root != nullptr);
+            auto object = [](dx::UObject* owner, const char* name) {
+                return *reinterpret_cast<dx::UObject**>(owner->propertyAddress(dx::Name(name)));
+            };
+            dx::UObject* activeItems = object(object(root, "hud"), "activeItems");
+            REQUIRE(activeItems != nullptr);
+            dx::vm::Call(activeItems, dx::Name("SetVisibility")).b(true).run();
+            dx::vm::Call give(object(player, "AugmentationSystem"), dx::Name("GivePlayerAugmentation"));
+            give.obj(dx::objects::findClass("DeusEx.AugSpeed")).run();
+            dx::UObject* aug = *reinterpret_cast<dx::UObject**>(give.returnValue());
+            REQUIRE(aug != nullptr);
+            dx::vm::Call(player, dx::Name("ClearAugmentationDisplay")).run();
+            dx::UObject* goggles = world.spawn(dx::objects::findClass("DeusEx.TechGoggles"), player, dx::Name(), {}, {}, nullptr, true);
+            REQUIRE(goggles != nullptr);
+            dx::vm::Call(player, dx::Name("AddChargedDisplay")).obj(goggles).run();
+            dx::extension::UWindow* border = dx::cast<dx::extension::UWindow>(object(activeItems, "winItemsContainer"));
+            REQUIRE(border != nullptr);
+            auto record = [&]() {
+                layout(800, 600);
+                layout(800, 600);
+                REQUIRE(border->visible());
+                float x = 0;
+                float y = 0;
+                border->absolutePosition(x, y);
+                positions.push_back(x);
+            };
+            record();
+            dx::vm::Call(player, dx::Name("AddAugmentationDisplay")).obj(aug).run();
+            REQUIRE(dx::cast<dx::extension::UWindow>(object(activeItems, "winAugsContainer"))->visible());
+            record();
+            dx::vm::Call(player, dx::Name("RemoveAugmentationDisplay")).obj(aug).run();
+            record();
+        }
+        dx::objects::unloadPackage(dx::Name("01_NYC_UNATCOIsland"));
+        dx::config::system().set(section, "FixVanillaBugs", "True");
+        dx::deusex::applyVanillaFixes();
+        return positions;
+    };
+    CHECK(borderPositions("True") == std::vector<float> { 752, 752, 752 });
+    CHECK(borderPositions("False") == std::vector<float> { 690, 752, 690 });
+}

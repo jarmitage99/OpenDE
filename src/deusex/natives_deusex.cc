@@ -907,7 +907,7 @@ namespace dx {
             }
         }
 
-        void overrideMissionFunction(UFunction*& function, const char* className, const char* functionName, NativeFunction native)
+        void overrideFunction(UFunction*& function, const char* className, const char* functionName, NativeFunction native)
         {
             if (!function) {
                 UClass* cls = objects::findClass(className);
@@ -918,6 +918,21 @@ namespace dx {
                 function = found;
             }
             function->scriptOverride = native;
+        }
+
+        UFunction* activeItemsConfigurationChanged = nullptr;
+
+        void nativeActiveItemsConfigurationChanged(UObject* self, Frame& stack, void*)
+        {
+            vm::finish(stack);
+            runOverridden(self, activeItemsConfigurationChanged);
+            UObject* augs = objectField(self, "winAugsContainer");
+            extension::UWindow* items = cast<extension::UWindow>(objectField(self, "winItemsContainer"));
+            if (!augs || !items || *reinterpret_cast<int32_t*>(field(augs, "iconCount")) > 0) {
+                return;
+            }
+            float column = items->width() + static_cast<float>(*reinterpret_cast<int32_t*>(field(self, "itemAugsOffsetX")));
+            items->configureChild(column, items->y(), items->width(), items->height());
         }
 
         UFunction* hudConfigurationChanged = nullptr;
@@ -1214,8 +1229,9 @@ namespace dx {
                 overrideStateFunction(scripted, stateName, "TakeDamage", vanillaFixes ? nativeIncapacitatedTakeDamage : nullptr);
                 overrideStateFunction(scripted, stateName, "ReactToInjury", vanillaFixes ? nativeIncapacitatedReactToInjury : nullptr);
             }
-            overrideMissionFunction(mission02PreTravel, "DeusEx.Mission02", "PreTravel", vanillaFixes ? nativeMission02PreTravel : nullptr);
-            overrideMissionFunction(mission04FirstFrame, "DeusEx.Mission04", "FirstFrame", vanillaFixes ? nativeMission04FirstFrame : nullptr);
+            overrideFunction(mission02PreTravel, "DeusEx.Mission02", "PreTravel", vanillaFixes ? nativeMission02PreTravel : nullptr);
+            overrideFunction(mission04FirstFrame, "DeusEx.Mission04", "FirstFrame", vanillaFixes ? nativeMission04FirstFrame : nullptr);
+            overrideFunction(activeItemsConfigurationChanged, "DeusEx.HUDActiveItemsDisplay", "ConfigurationChanged", vanillaFixes ? nativeActiveItemsConfigurationChanged : nullptr);
         }
 
         void shatterMirrorsIntoGlass(World& world)
