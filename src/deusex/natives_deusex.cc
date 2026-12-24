@@ -691,6 +691,8 @@ namespace dx {
             vm::ret<std::string>(result, savegame::slotDirectory(index).string());
         }
 
+        bool vanillaFixes = false;
+
         void linkConversations()
         {
             UObject* mission = state().mission;
@@ -737,6 +739,9 @@ namespace dx {
                     std::string className = *reinterpret_cast<std::string*>(objectName);
                     if (className.empty()) {
                         continue;
+                    }
+                    if (vanillaFixes && className == "AugmentationUpgrade") {
+                        className = "AugmentationUpgradeCannister";
                     }
                     UClass* cls = className.rfind("NK_", 0) == 0 ? nullptr : objects::findClass("DeusEx." + className);
                     if (giveObject) {
@@ -844,8 +849,6 @@ namespace dx {
             }
         }
 
-        bool vanillaFixes = false;
-
         void overrideStateFunction(UClass* cls, const char* stateName, const char* functionName, NativeFunction native)
         {
             UState* state = cls->findState(Name(stateName));
@@ -855,15 +858,74 @@ namespace dx {
             }
         }
 
+        void runOverridden(UObject* self, UFunction* function)
+        {
+            NativeFunction native = function->scriptOverride;
+            function->scriptOverride = nullptr;
+            vm::Call(self, function).run();
+            function->scriptOverride = native;
+        }
+
+        bool flagSet(UObject* flags, const char* name)
+        {
+            vm::Call call(flags, Name("GetBool"));
+            call.n(Name(name));
+            return callBool(call);
+        }
+
+        bool fordSchickRescued(UObject* flags)
+        {
+            return flags && flagSet(flags, "FordSchickRescued") && !flagSet(flags, "FordSchick_Dead");
+        }
+
+        UFunction* mission02PreTravel = nullptr;
+        UFunction* mission04FirstFrame = nullptr;
+
+        void nativeMission02PreTravel(UObject* self, Frame& stack, void*)
+        {
+            vm::finish(stack);
+            runOverridden(self, mission02PreTravel);
+            UObject* flags = objectField(objectField(self, "Player"), "FlagBase");
+            if (fordSchickRescued(flags)) {
+                constexpr uint8_t boolFlag = 0;
+                vm::Call(flags, Name("SetExpiration")).n(Name("FordSchickRescued")).byte(boolFlag).i(9).run();
+            }
+        }
+
+        void nativeMission04FirstFrame(UObject* self, Frame& stack, void*)
+        {
+            vm::finish(stack);
+            runOverridden(self, mission04FirstFrame);
+            if (!World::current || !fordSchickRescued(objectField(self, "flags"))) {
+                return;
+            }
+            std::vector<UObject*> actors = World::current->actors;
+            for (UObject* a : actors) {
+                if (a && !a->destroyed && a->isA(Name("FordSchick"))) {
+                    vm::Call(a, Name("EnterWorld")).run();
+                }
+            }
+        }
+
+        void overrideMissionFunction(UFunction*& function, const char* className, const char* functionName, NativeFunction native)
+        {
+            if (!function) {
+                UClass* cls = objects::findClass(className);
+                UFunction* found = cls ? cls->findFunction(Name(functionName)) : nullptr;
+                if (!found || found->outer != cls) {
+                    return;
+                }
+                function = found;
+            }
+            function->scriptOverride = native;
+        }
+
         UFunction* hudConfigurationChanged = nullptr;
 
         void nativeHudConfigurationChanged(UObject* self, Frame& stack, void*)
         {
             vm::finish(stack);
-            NativeFunction native = hudConfigurationChanged->scriptOverride;
-            hudConfigurationChanged->scriptOverride = nullptr;
-            vm::Call(self, hudConfigurationChanged->name).run();
-            hudConfigurationChanged->scriptOverride = native;
+            runOverridden(self, hudConfigurationChanged);
             extension::UWindow* hud = cast<extension::UWindow>(self);
             uint8_t* crossAddress = self->propertyAddress(Name("cross"));
             extension::UWindow* cross = crossAddress ? cast<extension::UWindow>(*reinterpret_cast<UObject**>(crossAddress)) : nullptr;
@@ -1152,6 +1214,8 @@ namespace dx {
                 overrideStateFunction(scripted, stateName, "TakeDamage", vanillaFixes ? nativeIncapacitatedTakeDamage : nullptr);
                 overrideStateFunction(scripted, stateName, "ReactToInjury", vanillaFixes ? nativeIncapacitatedReactToInjury : nullptr);
             }
+            overrideMissionFunction(mission02PreTravel, "DeusEx.Mission02", "PreTravel", vanillaFixes ? nativeMission02PreTravel : nullptr);
+            overrideMissionFunction(mission04FirstFrame, "DeusEx.Mission04", "FirstFrame", vanillaFixes ? nativeMission04FirstFrame : nullptr);
         }
 
         void shatterMirrorsIntoGlass(World& world)

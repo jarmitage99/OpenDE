@@ -116,6 +116,167 @@ namespace {
         skins.push_back(dx::actor::Skin(actor));
         return skins;
     }
+
+    dx::UObject* flagBase(dx::World& world)
+    {
+        return objectProperty(world.player(), "FlagBase");
+    }
+
+    bool flagSet(dx::World& world, const char* name)
+    {
+        dx::vm::Call call(flagBase(world), dx::Name("GetBool"));
+        call.n(dx::Name(name)).run();
+        return *reinterpret_cast<uint32_t*>(call.returnValue()) != 0;
+    }
+
+    void setFlag(dx::World& world, const char* name)
+    {
+        dx::vm::Call(flagBase(world), dx::Name("SetBool")).n(dx::Name(name)).b(true).b(true).i(0).run();
+        REQUIRE(flagSet(world, name));
+    }
+
+    void setVanillaFixes(bool enabled)
+    {
+        std::string section = dx::config::system().get("Engine.Engine", "GameEngine").value_or("DeusEx.DeusExGameEngine");
+        dx::config::system().set(section, "FixVanillaBugs", enabled ? "True" : "False");
+        dx::deusex::applyVanillaFixes();
+    }
+
+    bool rescueLastsUntilMission(int32_t mission, bool killed)
+    {
+        std::unique_ptr<dx::World> world = freshWorld("02_NYC_Underground");
+        tick(*world, 60);
+        dx::UObject* ford = findActor(*world, "FordSchick0");
+        dx::UObject* exit = findActor(*world, "FlagTrigger0");
+        REQUIRE(ford != nullptr);
+        REQUIRE(exit != nullptr);
+        REQUIRE_FALSE(flagSet(*world, "FordSchickRescued"));
+        dx::vm::Call(ford, dx::Name("SetLocation")).v(dx::actor::Location(exit)).run();
+        REQUIRE(flagSet(*world, "FordSchickRescued"));
+        if (killed) {
+            setFlag(*world, "FordSchick_Dead");
+        }
+        dx::UObject* script = nullptr;
+        for (dx::UObject* a : world->actors) {
+            if (a && !a->destroyed && a->isA(dx::Name("Mission02"))) {
+                script = a;
+            }
+        }
+        REQUIRE(script != nullptr);
+        dx::vm::Call(script, dx::Name("PreTravel")).run();
+        dx::vm::Call(flagBase(*world), dx::Name("DeleteExpiredFlags")).i(mission).run();
+        bool lasts = flagSet(*world, "FordSchickRescued");
+        releaseWorld(world, "02_NYC_Underground");
+        return lasts;
+    }
+
+    std::unique_ptr<dx::World> arriveInMap(const std::string& map, bool rescued)
+    {
+        std::unique_ptr<dx::World> world = freshWorld(map);
+        setFlag(*world, "PlayerTraveling");
+        if (rescued) {
+            setFlag(*world, "FordSchickRescued");
+        }
+        tick(*world, 90);
+        REQUIRE_FALSE(flagSet(*world, "PlayerTraveling"));
+        return world;
+    }
+
+    bool fordMeetsPlayer(const std::string& map, bool rescued)
+    {
+        std::unique_ptr<dx::World> world = arriveInMap(map, rescued);
+        dx::UObject* player = world->player();
+        dx::UObject* ford = findActor(*world, "FordSchick0");
+        REQUIRE(ford != nullptr);
+        dx::Vector spot = *reinterpret_cast<dx::Vector*>(ford->propertyAddress(dx::Name("WorldPosition")));
+        bool visible = !dx::actor::bHidden(ford);
+        REQUIRE(world->farMoveActor(player, spot + dx::Vector { 60, 40, 0 }, false, false));
+        tick(*world, 30);
+        constexpr uint8_t frobInvoke = 1;
+        dx::vm::Call talk(player, dx::Name("StartConversation"));
+        talk.obj(ford).byte(frobInvoke).run();
+        bool talks = *reinterpret_cast<uint32_t*>(talk.returnValue()) != 0;
+        CHECK(visible == talks);
+        releaseWorld(world, map);
+        return visible;
+    }
+
+    void playConversation(dx::World& world, const char* npcClass, const char* conversation)
+    {
+        dx::UObject* player = world.player();
+        dx::UObject* npc = nullptr;
+        for (dx::UObject* a : world.actors) {
+            if (a && !a->destroyed && a->isA(dx::Name(npcClass))) {
+                npc = a;
+            }
+        }
+        REQUIRE(npc != nullptr);
+        REQUIRE(world.farMoveActor(player, dx::actor::Location(npc) + dx::Vector { 60, 40, 0 }, false, false));
+        dx::vm::Call talk(player, dx::Name("StartConversationByName"));
+        talk.n(dx::Name(conversation)).obj(npc).b(false).b(false).run();
+        REQUIRE(*reinterpret_cast<uint32_t*>(talk.returnValue()) != 0);
+        for (int i = 0; i < 1800; i++) {
+            dx::UObject* play = objectProperty(player, "conPlay");
+            dx::UObject* event = play ? objectProperty(play, "currentEvent") : nullptr;
+            if (!play || (event && event->isA(dx::Name("ConEventChoice")))) {
+                break;
+            }
+            if (event && event->isA(dx::Name("ConEventSpeech"))) {
+                dx::vm::Call(play, dx::Name("PlayNextEvent")).run();
+            }
+            tick(world, 1);
+            dx::extension::tick(1.0f / 30.0f);
+        }
+    }
+
+    bool fordGivesUpgrade()
+    {
+        std::unique_ptr<dx::World> world = arriveInMap("08_NYC_Smug", true);
+        dx::UObject* player = world->player();
+        dx::UClass* upgrade = dx::objects::findClass("DeusEx.AugmentationUpgradeCannister");
+        REQUIRE(upgrade != nullptr);
+        auto carriesUpgrade = [&]() {
+            dx::vm::Call find(player, dx::Name("FindInventoryType"));
+            find.obj(upgrade).run();
+            return *reinterpret_cast<dx::UObject**>(find.returnValue()) != nullptr;
+        };
+        REQUIRE_FALSE(carriesUpgrade());
+        playConversation(*world, "FordSchick", "M08MeetFordSchick");
+        REQUIRE(objectProperty(player, "conPlay") == nullptr);
+        bool given = carriesUpgrade();
+        releaseWorld(world, "08_NYC_Smug");
+        return given;
+    }
+
+    std::vector<std::string> smugglerOffers(bool rescued)
+    {
+        std::unique_ptr<dx::World> world = arriveInMap("04_NYC_Smug", rescued);
+        dx::UObject* player = world->player();
+        *reinterpret_cast<int32_t*>(player->propertyAddress(dx::Name("Credits"))) = 10000;
+        playConversation(*world, "Smuggler", "M04MeetSmuggler");
+        dx::UObject* play = objectProperty(player, "conPlay");
+        REQUIRE(play != nullptr);
+        tick(*world, 5);
+        dx::UObject* window = objectProperty(play, "conWinThird");
+        REQUIRE(window != nullptr);
+        int32_t count = *reinterpret_cast<int32_t*>(window->propertyAddress(dx::Name("numChoices")));
+        std::vector<std::string> offers;
+        for (int i = 0; i < count; i++) {
+            dx::UObject* button = *reinterpret_cast<dx::UObject**>(window->propertyAddress(dx::Name("conChoices"), i));
+            dx::vm::Call choice(button, dx::Name("GetUserObject"));
+            choice.run();
+            dx::UObject* offer = *reinterpret_cast<dx::UObject**>(choice.returnValue());
+            offers.push_back(*reinterpret_cast<std::string*>(offer->propertyAddress(dx::Name("choiceText"))));
+        }
+        dx::vm::Call(play, dx::Name("TerminateConversation")).run();
+        for (int i = 0; i < 300 && objectProperty(player, "conPlay"); i++) {
+            tick(*world, 1);
+            dx::extension::tick(1.0f / 30.0f);
+        }
+        REQUIRE(objectProperty(player, "conPlay") == nullptr);
+        releaseWorld(world, "04_NYC_Smug");
+        return offers;
+    }
 }
 
 TEST_CASE("player climbs a ladder by walking into it while looking up", "[data]")
@@ -1150,4 +1311,45 @@ TEST_CASE("the ghost cheat flies through walls and the space outside the level",
     tick(*world, 1);
     CHECK(dx::pawn::ViewRotation(player).yaw != yaw);
     releaseWorld(world, "02_NYC_FreeClinic");
+}
+
+TEST_CASE("Ford Schick's rescue is remembered through mission 8", "[data]")
+{
+    setVanillaFixes(true);
+    CHECK(rescueLastsUntilMission(8, false));
+    CHECK_FALSE(rescueLastsUntilMission(9, false));
+    CHECK_FALSE(rescueLastsUntilMission(4, true));
+}
+
+TEST_CASE("a rescued Ford Schick meets the player at the Smuggler's in missions 4 and 8", "[data]")
+{
+    setVanillaFixes(true);
+    CHECK(fordMeetsPlayer("04_NYC_Smug", true));
+    CHECK_FALSE(fordMeetsPlayer("04_NYC_Smug", false));
+    CHECK(fordMeetsPlayer("08_NYC_Smug", true));
+    CHECK_FALSE(fordMeetsPlayer("08_NYC_Smug", false));
+}
+
+TEST_CASE("with vanilla bug fixes off Ford Schick's rescue is forgotten after mission 2", "[data]")
+{
+    setVanillaFixes(false);
+    CHECK_FALSE(rescueLastsUntilMission(4, false));
+    CHECK_FALSE(fordMeetsPlayer("04_NYC_Smug", true));
+    setVanillaFixes(true);
+}
+
+TEST_CASE("Ford Schick gives the player an augmentation upgrade in mission 8", "[data]")
+{
+    setVanillaFixes(true);
+    CHECK(fordGivesUpgrade());
+    setVanillaFixes(false);
+    CHECK_FALSE(fordGivesUpgrade());
+    setVanillaFixes(true);
+}
+
+TEST_CASE("Smuggler gives a discount in mission 4 only if Ford Schick was rescued", "[data]")
+{
+    setVanillaFixes(true);
+    CHECK(smugglerOffers(true) == std::vector<std::string> { "I'll take the range mod for 800.", "Here's 750 for the napalm canister.", "500 for an extended clip?  Sure.", "Not interested." });
+    CHECK(smugglerOffers(false) == std::vector<std::string> { "I'll give you 2400 for the range mod.", "How about you give me the napalm canister for 2250?", "Sell me the extended clip for 1500.", "Not interested." });
 }
